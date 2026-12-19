@@ -433,13 +433,17 @@ def draw_trains(c, trains, t_now, big=False, compact=False):
         f, fb = font(20), font(20, bold=True)
         x = c.m
         c.text((x, c.y), when, f)
-        x += c.d.textlength(when, font=f) + 6
+        x0 = x = x + c.d.textlength(when, font=f) + 6
         for it in trains["items"]:
             lab, inv = train_label(it, d == t_now.date())
-            c.text((x, c.y), it["dep"], fb)
-            x += c.d.textlength(it["dep"], font=fb) + 8
             fl = font(17, bold=inv)
             tw = c.d.textlength(lab, font=fl)
+            need = c.d.textlength(it["dep"], font=fb) + 8 + tw + 10
+            if x > x0 and x + need > W - c.m:
+                c.gap(30)
+                x = x0
+            c.text((x, c.y), it["dep"], fb)
+            x += c.d.textlength(it["dep"], font=fb) + 8
             if inv:
                 c.d.rounded_rectangle((x - 3, c.y, x + tw + 5, c.y + 24), radius=4, fill=0)
                 c.text((x + 1, c.y + 2), lab, fl, fill=255)
