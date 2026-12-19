@@ -350,7 +350,7 @@ def draw_meteo(c, meteo, big=False):
     c.y = top + 142
 
 
-def draw_trains(c, trains, t_now, big=False):
+def draw_trains(c, trains, t_now, big=False, compact=False):
     c.title(f"Trains · {GARE_DEP[1]} → Part-Dieu")
     if trains is None:
         c.text((c.m, c.y), "Horaires SNCF indisponibles", font(20))
@@ -361,6 +361,16 @@ def draw_trains(c, trains, t_now, big=False):
         c.gap(34)
         return
     d = trains["date"]
+    if compact:
+        parts = []
+        for it in trains["items"]:
+            rt = it["rt"]
+            st = "" if d != t_now.date() or rt is None else (" SUPPRIMÉ" if rt[1] else f" +{rt[0]} min" if rt[0] > 0 else " à l'heure")
+            parts.append(it["dep"] + st)
+        when = "" if d == t_now.date() else fmt_date(d, long=False) + " : "
+        c.text((c.m, c.y), c.fit(when + "   ·   ".join(parts), font(20, bold=True), W - 2 * c.m), font(20, bold=True))
+        c.gap(34)
+        return
     if d != t_now.date():
         c.text((c.m, c.y), "Prochains départs : " + fmt_date(d), font(17), fill=60)
         c.gap(26)
@@ -432,6 +442,46 @@ def draw_repas(c, repas, t_now, rows=3):
         c.text((c.m + 190, c.y), c.fit(name, fname, W - 2 * c.m - 190), fname)
         c.y += 34
     c.gap(6)
+
+
+def draw_semaine(c, repas, t_now, rowh=34):
+    """Tableau des repas de la semaine : une ligne par jour, colonnes midi / soir."""
+    today = t_now.date()
+    lundi = today - timedelta(days=today.weekday())
+    if today.weekday() == 6 and t_now.hour >= 14:
+        lundi += timedelta(days=7)  # dimanche après-midi : on montre la semaine qui arrive
+    c.title(f"Repas · semaine du {lundi.day} {MOIS[lundi.month - 1]}")
+    if repas is None:
+        c.text((c.m, c.y), "Menus indisponibles", font(20))
+        c.gap(34)
+        return
+    x0, x1, x2, x3 = c.m, c.m + 80, c.m + 80 + (W - 2 * c.m - 80) / 2, W - c.m
+    fh, fd, fn = font(14, bold=True), font(16, bold=True), font(15, cond=True)
+    c.text(((x1 + x2) / 2, c.y), "MIDI", fh, fill=80, anchor="ma")
+    c.text(((x2 + x3) / 2, c.y), "SOIR", fh, fill=80, anchor="ma")
+    c.y += 20
+    for k in range(7):
+        d = lundi + timedelta(days=k)
+        y = c.y
+        x = _day(repas, d) or {}
+        if d == today:
+            c.d.rectangle((x0, y, x3, y + rowh - 2), fill=225)
+            c.d.rectangle((x0, y, x1 - 6, y + rowh - 2), fill=0)
+            c.text((x0 + 6, y + rowh / 2 - 1), JOURS3[d.weekday()] + " " + str(d.day), fd, fill=255, anchor="lm")
+        else:
+            c.text((x0 + 6, y + rowh / 2 - 1), JOURS3[d.weekday()] + " " + str(d.day), fd, anchor="lm")
+        for m, xa, xb in (("midi", x1, x2), ("soir", x2, x3)):
+            v = x.get(m)
+            if v:
+                name = ("♻ " if v.get("reste") else "") + v.get("nom", "")
+                past = d < today or (d == today and m == "midi" and t_now.hour >= 14)
+                c.text((xa + 4, y + rowh / 2 - 1), c.fit(name, fn, xb - xa - 10), fn, fill=120 if past else 0, anchor="lm")
+            else:
+                c.text((xa + 4, y + rowh / 2 - 1), "—", fn, fill=170, anchor="lm")
+        c.d.line((x0, y + rowh - 1, x3, y + rowh - 1), fill=200, width=1)
+        c.y += rowh
+    c.d.line((x2 - 3, c.y - rowh * 7, x2 - 3, c.y - 1), fill=200, width=1)
+    c.gap(10)
 
 
 def draw_courses(c, repas, t_now, max_lines):
@@ -510,20 +560,17 @@ def build():
         # Page du matin : les trains d'abord, en grand
         draw_trains(c, trains, t_now, big=True)
         c.gap(6)
-        draw_meteo(c, meteo, big=True)
-        c.gap(6)
-        draw_repas(c, repas, t_now, rows=2)
-        rest = (H - 40) - c.y - 30
-        draw_courses(c, repas, t_now, max_lines=max(1, rest // 27))
+        draw_meteo(c, meteo)
+        c.gap(2)
+        draw_semaine(c, repas, t_now, rowh=38)
     else:
         draw_meteo(c, meteo)
-        c.gap(6)
-        draw_repas(c, repas, t_now, rows=3)
-        c.gap(4)
-        draw_trains(c, trains, t_now)
-        c.gap(4)
+        c.gap(2)
+        draw_semaine(c, repas, t_now, rowh=33)
+        draw_trains(c, trains, t_now, compact=True)
         rest = (H - 40) - c.y - 30
-        draw_courses(c, repas, t_now, max_lines=max(1, rest // 27))
+        if rest >= 27:
+            draw_courses(c, repas, t_now, max_lines=max(1, rest // 27))
     draw_footer(c, t_now, errors)
 
     os.makedirs(OUT, exist_ok=True)
