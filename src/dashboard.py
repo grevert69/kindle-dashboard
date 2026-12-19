@@ -212,42 +212,108 @@ def train_status(feed, trip_id, num, day, sched_hhmm):
     return None
 
 
+GTFS_SA_URL = "https://proxy.transport.data.gouv.fr/resource/sncf-gtfs-rt-service-alerts"
+
+
+def get_alerts():
+    from google.transit import gtfs_realtime_pb2
+    feed = gtfs_realtime_pb2.FeedMessage()
+    feed.ParseFromString(http_get(GTFS_SA_URL, binary=True))
+    return feed
+
+
+def _txt(ts):
+    for tr in ts.translation:
+        if tr.language in ("fr", "", "FR"):
+            return tr.text
+    return ts.translation[0].text if ts.translation else ""
+
+
+def train_alert(feed, trip_id, num, day, dep_hhmm):
+    """Cherche une alerte SNCF (grève, travaux, suppression annoncée…) visant ce train ce jour-là.
+    Retourne ("supprime"|"perturbe", texte) ou None."""
+    if feed is None:
+        return None
+    from google.transit import gtfs_realtime_pb2
+    A = gtfs_realtime_pb2.Alert
+    t = int(datetime.combine(day, datetime.strptime(dep_hhmm, "%H:%M").time()).replace(tzinfo=TZ).timestamp())
+    ds = day.strftime("%Y%m%d")
+    for ent in feed.entity:
+        if not ent.HasField("alert"):
+            continue
+        al = ent.alert
+        hit = False
+        for ie in al.informed_entity:
+            tid = ie.trip.trip_id if ie.HasField("trip") else ""
+            if tid and (tid == trip_id or (num and num in tid and (ds in tid.replace("-", "") or not any(ch.isdigit() for ch in tid.split(num)[-1])))):
+                hit = True
+                break
+        if not hit:
+            continue
+        if al.active_period and not any((p.start or 0) <= t <= (p.end or 2**62) for p in al.active_period):
+            continue
+        effect = "supprime" if al.effect == A.NO_SERVICE else "perturbe"
+        return (effect, _txt(al.header_text) or _txt(al.description_text))
+    return None
+
+
 def get_trains(t_now):
     if SAMPLE:
         d = t_now.date() if t_now.weekday() < 5 and t_now.strftime("%H:%M") < "08:30" else next_weekday(t_now.date())
+        tomorrow = d != t_now.date()
         return {"date": d, "items": [
-            {"dep": "07:56", "arr": "08:24", "num": "886715", "rt": (0, False)},
-            {"dep": "08:26", "arr": "08:54", "num": "886719", "rt": (7, False)},
+            {"dep": "07:56", "arr": "08:24", "num": "886715", "rt": None if tomorrow else (0, False), "alert": None, "prevu": True},
+            {"dep": "08:26", "arr": "08:54", "num": "886719", "rt": None if tomorrow else (7, False),
+             "alert": ("supprime", "Mouvement social : train supprimé") if tomorrow else None, "prevu": True},
         ]}
     trips = load_gtfs()
     if not trips:
         return {"date": None, "items": []}
-    # prochain jour où au moins un des trains n'est pas encore parti
-    for k in range(0, 8):
-        d = t_now.date() + timedelta(days=k)
-        todays = sorted((t for t in trips.values() if d in t["days"]), key=lambda t: t["dep"])
-        todays = [t for t in todays if k > 0 or t["dep"] > (t_now - timedelta(minutes=5)).strftime("%H:%M")]
-        if todays:
-            break
-    else:
-        return {"date": None, "items": []}
+    # Prochain jour de semaine où l'un des trains n'est pas encore parti
+    # (aujourd'hui jusqu'à 5 min après le dernier départ, sinon le jour ouvré suivant).
+    lim = (t_now - timedelta(minutes=5)).strftime("%H:%M")
+    d = t_now.date()
+    if d.weekday() >= 5 or max(TRAINS) <= lim:
+        d = next_weekday(d)
+    wanted = [h for h in TRAINS if d != t_now.date() or h > lim]
+    feed = alerts = None
+    try:
+        feed = get_rt()
+    except Exception as e:  # noqa: BLE001
+        print("GTFS-RT horaires indisponible :", e, file=sys.stderr)
+    try:
+        alerts = get_alerts()
+    except Exception as e:  # noqa: BLE001
+        print("GTFS-RT alertes indisponible :", e, file=sys.stderr)
     items = []
-    feed = None
-    # le temps réel SNCF ne couvre que la prochaine heure environ
-    if d == t_now.date():
-        try:
-            feed = get_rt()
-        except Exception as e:  # noqa: BLE001
-            print("GTFS-RT indisponible :", e, file=sys.stderr)
-    seen = set()
-    for t in todays:
-        if t["dep"] in seen:
+    for h in wanted:
+        cands = [(k, v) for k, v in trips.items() if v["dep"] == h]
+        run = [(k, v) for k, v in cands if d in v["days"]]
+        ref = run[0] if run else (cands[0] if cands else None)
+        if ref is None:
+            items.append({"dep": h, "arr": "", "num": "", "rt": None, "alert": None, "prevu": False})
             continue
-        seen.add(t["dep"])
-        tid = next(k for k, v in trips.items() if v is t)
-        rt = train_status(feed, tid, t["num"], d, t["dep"]) if feed is not None else None
-        items.append({"dep": t["dep"], "arr": t["arr"], "num": t["num"], "rt": rt})
+        tid, t = ref
+        rt = train_status(feed, tid, t["num"], d, h) if feed is not None else None
+        al = train_alert(alerts, tid, t["num"], d, h)
+        items.append({"dep": h, "arr": t["arr"], "num": t["num"], "rt": rt, "alert": al, "prevu": bool(run)})
     return {"date": d, "items": items}
+
+
+def train_label(it, is_today):
+    """Texte d'état et s'il faut l'afficher en inversé (alerte)."""
+    rt, al = it.get("rt"), it.get("alert")
+    if not it.get("prevu", True):
+        return "pas prévu ce jour", True
+    if (rt and rt[1]) or (al and al[0] == "supprime"):
+        return "SUPPRIMÉ", True
+    if rt and rt[0] > 0:
+        return f"+{rt[0]} min", True
+    if al:
+        return "perturbé", True
+    if rt is not None:
+        return "à l'heure", False
+    return ("pas encore d'info" if is_today else "prévu"), False
 
 
 def next_weekday(d):
@@ -363,13 +429,29 @@ def draw_trains(c, trains, t_now, big=False, compact=False):
     d = trains["date"]
     if compact:
         parts = []
+        when = ("Auj. " if d == t_now.date() else fmt_date(d, long=False) + " ")
+        f, fb = font(20), font(20, bold=True)
+        x = c.m
+        c.text((x, c.y), when, f)
+        x += c.d.textlength(when, font=f) + 6
         for it in trains["items"]:
-            rt = it["rt"]
-            st = "" if d != t_now.date() or rt is None else (" SUPPRIMÉ" if rt[1] else f" +{rt[0]} min" if rt[0] > 0 else " à l'heure")
-            parts.append(it["dep"] + st)
-        when = "" if d == t_now.date() else fmt_date(d, long=False) + " : "
-        c.text((c.m, c.y), c.fit(when + "   ·   ".join(parts), font(20, bold=True), W - 2 * c.m), font(20, bold=True))
-        c.gap(34)
+            lab, inv = train_label(it, d == t_now.date())
+            c.text((x, c.y), it["dep"], fb)
+            x += c.d.textlength(it["dep"], font=fb) + 8
+            fl = font(17, bold=inv)
+            tw = c.d.textlength(lab, font=fl)
+            if inv:
+                c.d.rounded_rectangle((x - 3, c.y, x + tw + 5, c.y + 24), radius=4, fill=0)
+                c.text((x + 1, c.y + 2), lab, fl, fill=255)
+            else:
+                c.text((x, c.y + 2), lab, fl, fill=70)
+            x += tw + 24
+        c.gap(30)
+        for it in trains["items"]:
+            if it.get("alert") and it["alert"][1]:
+                c.text((c.m, c.y), c.fit("⚠ " + it["dep"] + " : " + it["alert"][1], font(15), W - 2 * c.m), font(15))
+                c.gap(22)
+        c.gap(4)
         return
     if d != t_now.date():
         c.text((c.m, c.y), "Prochains départs : " + fmt_date(d), font(17), fill=60)
@@ -382,18 +464,8 @@ def draw_trains(c, trains, t_now, big=False, compact=False):
         c.text((c.m + (130 if big else 106), y + (6 if big else 4)), f"→ {it['arr']}", font(22 if big else 20))
         if it["num"]:
             c.text((c.m + (130 if big else 106), y + (34 if big else 28)), f"TER {it['num']}", font(14), fill=80)
-        rt = it["rt"]
         x = W - c.m
-        if d != t_now.date():
-            status, inv = "prévu", False
-        elif rt is None:
-            status, inv = "pas encore d'info", False
-        elif rt[1]:
-            status, inv = "SUPPRIMÉ", True
-        elif rt[0] > 0:
-            status, inv = f"+{rt[0]} min", True
-        else:
-            status, inv = "à l'heure", False
+        status, inv = train_label(it, d == t_now.date())
         fs = font(26 if big else 22, bold=True)
         tw = c.d.textlength(status, font=fs)
         if inv:
@@ -402,6 +474,10 @@ def draw_trains(c, trains, t_now, big=False, compact=False):
         else:
             c.text((x, y + (8 if big else 6)), status, fs if status != "pas encore d'info" and status != "prévu" else font(18), anchor="ra")
         c.y += rowh
+        if it.get("alert") and it["alert"][1]:
+            c.y -= 6
+            c.text((c.m, c.y), c.fit("⚠ " + it["alert"][1], font(15), W - 2 * c.m), font(15))
+            c.y += 24
     c.gap(4)
 
 
