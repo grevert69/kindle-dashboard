@@ -35,9 +35,9 @@ GARE_DEP = ("87723395", "La Verpillière")
 GARE_ARR = ("87723197", "Lyon Part-Dieu")
 TRAINS = ["07:56", "08:26"]
 DOC_ID = os.environ.get("REPAS_DOC_ID") or "1SmbcNYi2JjnNFWjHQPmt2qwW_mb0F2LO_ap73-r7uUM"
-GTFS_URL = "https://eu.ftp.opendatasoft.com/sncf/plandata/export-ter-gtfs-last.zip"
+GTFS_URL = "https://eu.ftp.opendatasoft.com/sncf/plandata/Export_OpenData_SNCF_GTFS_NewTripId.zip"
 GTFS_RT_URL = "https://proxy.transport.data.gouv.fr/resource/sncf-gtfs-rt-trip-updates"
-GTFS_CACHE = os.environ.get("GTFS_CACHE", os.path.join(ROOT, "cache", "ter-gtfs.zip"))
+GTFS_CACHE = os.environ.get("GTFS_CACHE", os.path.join(ROOT, "cache", "sncf-gtfs.zip"))
 W, H = 600, 800
 
 JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]

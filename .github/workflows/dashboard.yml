@@ -29,7 +29,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: cache
-          key: gtfs-${{ steps.d.outputs.day }}
+          key: gtfs2-${{ steps.d.outputs.day }}
       - name: Générer et publier
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
