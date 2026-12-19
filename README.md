@@ -21,3 +21,7 @@ DASH_SAMPLE=1 DASH_NOW="2026-12-21 07:30" python src/dashboard.py   # données d
 python src/dashboard.py                                              # données réelles
 ```
 Polices : DejaVu (licence libre, voir `fonts/LICENSE-DejaVu.txt`).
+
+## Fréquence
+- Toute la journée : toutes les 15 minutes (`dashboard.yml`).
+- En semaine de 6h45 à 8h30 : toutes les 5 minutes (`matin.yml`, une exécution qui boucle).
