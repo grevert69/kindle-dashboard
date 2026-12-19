@@ -25,3 +25,9 @@ Polices : DejaVu (licence libre, voir `fonts/LICENSE-DejaVu.txt`).
 ## Fréquence
 - Toute la journée : toutes les 15 minutes (`dashboard.yml`).
 - En semaine de 6h45 à 8h30 : toutes les 5 minutes (`matin.yml`, une exécution qui boucle).
+
+## Côté Kindle (dossier `kindle/`)
+- `dash.sh` → `/mnt/us/dashboard/dash.sh` : boucle téléchargement → affichage → veille profonde.
+- `dashboard-demarrer.sh` → `/mnt/us/documents/` : lance le dashboard depuis la bibliothèque.
+- Sortie : un appui sur le bouton marche/arrêt pendant la veille rend la Kindle normale.
+- Journal : `/mnt/us/dashboard/logs/dash.log`.
